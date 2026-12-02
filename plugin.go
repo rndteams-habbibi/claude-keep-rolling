@@ -93,7 +93,7 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 				{Method: http.MethodPost, Path: pingPath, Description: "Ping one Claude account now."},
 			},
 			Resources: []managementResource{
-				{Path: statusPath, Menu: "Claude Keep Rolling", Description: "Keeps Claude five-hour usage windows rolling."},
+				{Path: statusPath, Menu: "Claude Keep Rolling", Description: "Keeps Claude five-hour usage windows rolling and sets per-account weekly usage caps."},
 			},
 		})
 	case pluginabi.MethodManagementHandle:

@@ -41,14 +41,28 @@ input[type=text],input[type=password],select{font:inherit;padding:7px 9px;border
 .notice.err{color:var(--err)}
 .keybox{display:flex;gap:8px;padding:14px}
 .keybox input{flex:1}
-#saved{margin-left:auto;font-size:12px;color:var(--muted)}
+#saved,#cap-saved{margin-left:auto;font-size:12px;color:var(--muted)}
+.caprow{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 170px minmax(0,1.3fr);column-gap:12px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+.caprow:last-child{border-bottom:0}
+.caprow.labels{color:var(--muted);font-size:12px;padding-top:8px;padding-bottom:8px}
+.capctl{display:flex;align-items:center;gap:8px}
+.capctl input[type=number]{width:72px}
+input[type=number]{font:inherit;padding:5px 7px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+.switch{position:relative;width:34px;height:20px;flex:none}
+.switch input{opacity:0;width:0;height:0}
+.switch span{position:absolute;inset:0;border-radius:999px;background:var(--line);cursor:pointer;transition:.15s}
+.switch span:before{content:"";position:absolute;width:14px;height:14px;left:3px;top:3px;border-radius:50%;background:#fff;transition:.15s}
+.switch input:checked+span{background:var(--accent)}
+.switch input:checked+span:before{transform:translateX(14px)}
+.hint{padding:0 14px 12px;color:var(--muted);font-size:13px;margin:0;max-width:75ch}
+@media (max-width:720px){.caprow{grid-template-columns:minmax(0,1fr) 170px}.caprow .wide{display:none}}
 @media (max-width:720px){#accounts,.row{grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto}.row{grid-template-columns:subgrid}.row .cell.wide,.row.labels{display:none}}
 </style>
 </head>
 <body>
 <main>
 <div class="head"><h1>Claude Keep Rolling</h1><span class="version" id="version"></span></div>
-<p class="sub">Pings each selected Claude account right after its five-hour window resets, so a new window is always running. Accounts without a five-hour limit, or whose weekly limit is used up, wait for the weekly reset instead.</p>
+<p class="sub">Pings each selected Claude account a few minutes after its five-hour window resets, so a new window is always running, and sets a per-account weekly usage cap. Accounts without a five-hour limit, or whose weekly limit is used up, wait for the weekly reset instead.</p>
 
 <section id="key-section" hidden>
 <div class="bar"><h2>Management key</h2></div>
@@ -60,6 +74,12 @@ input[type=text],input[type=password],select{font:inherit;padding:7px 9px;border
 <section>
 <div class="bar"><h2>Accounts</h2><button class="pill" id="select-all" type="button" aria-pressed="false">Select all</button><span id="saved"></span></div>
 <div id="accounts"></div>
+</section>
+
+<section>
+<div class="bar"><h2>Weekly usage cap</h2><span id="cap-saved"></span></div>
+<p class="hint" style="padding-top:12px">The proxy stops sending requests to an account once its weekly usage reaches the cap, and moves its open conversations to other accounts. It uses the account again after the weekly reset, or as soon as you raise or switch off the cap. Turn the cap off to let the proxy use the account up to Claude's own 100% limit.</p>
+<div id="caps"></div>
 </section>
 
 <section>
@@ -171,7 +191,104 @@ function load(){
       state.config_error?"The plugin config is invalid, so the previous settings are still in use: "+state.config_error:"");
     render();
     loadModels();
+    loadCaps();
   }).catch(function(e){if(e.message!=="unauthorized")showError(e.message);});
+}
+
+var capFiles=[];
+var capEdits={};
+function loadCaps(){
+  return api("GET","/v0/management/auth-files").then(function(data){
+    capFiles=(data.files||[]).filter(function(f){
+      var p=(f.provider||f.type||"").toLowerCase();
+      return p==="claude"&&(f.account_type||"oauth")==="oauth";
+    });
+    capFiles.sort(function(a,b){return (a.email||a.name).localeCompare(b.email||b.name);});
+    renderCaps();
+  }).catch(function(e){if(e.message!=="unauthorized")showError("Could not load accounts for weekly caps: "+e.message);});
+}
+
+function weeklyUsed(f){
+  var sig=(f.quota&&f.quota.signals)||{};
+  var raw=sig["Anthropic-Ratelimit-Unified-7d-Utilization"];
+  var v=parseFloat(raw);
+  return isNaN(v)?null:v;
+}
+function weeklyReset(f){
+  var sig=(f.quota&&f.quota.signals)||{};
+  var raw=parseFloat(sig["Anthropic-Ratelimit-Unified-7d-Reset"]);
+  return isNaN(raw)?null:new Date(raw*1000).toISOString();
+}
+
+function renderCaps(){
+  var box=$("caps");
+  if(!box)return;
+  if(box.contains(document.activeElement)&&document.activeElement.type==="number")return;
+  var now=Date.now();
+  box.replaceChildren();
+  if(!capFiles.length){box.appendChild(el("p","empty","No Claude accounts."));return;}
+  var labels=el("div","caprow labels");
+  ["Account","Weekly used","Cap","Status"].forEach(function(t,i){labels.appendChild(el("span",i===1||i===3?"wide":"",t));});
+  box.appendChild(labels);
+  capFiles.forEach(function(f){
+    var row=el("div","caprow");
+    var name=el("div","name",f.email||f.name);
+    if(f.disabled)name.appendChild(el("span","tag","Disabled"));
+    row.appendChild(name);
+
+    var used=weeklyUsed(f);
+    var usedCell=el("div","cell wide");
+    if(used===null)usedCell.appendChild(el("span","muted","Unknown"));
+    else{
+      var pct=Math.round(used*100);if(used<1)pct=Math.min(pct,99);
+      usedCell.appendChild(el("span",used>=1?"err":"",pct+"%"));
+      var rs=weeklyReset(f);
+      if(rs){usedCell.appendChild(el("small",""," resets "+rel(rs,now)));usedCell.title="Weekly limit resets "+abs(rs);}
+    }
+    row.appendChild(usedCell);
+
+    var on=typeof f.weekly_cap==="number"&&f.weekly_cap>0;
+    var sw=el("label","switch");sw.title=on?"Cap on. Click to let the proxy use this account up to 100%.":"Cap off. Click to set a cap.";
+    var cb=el("input");cb.type="checkbox";cb.checked=on;cb.setAttribute("aria-label","Weekly cap for "+(f.email||f.name));
+    sw.appendChild(cb);sw.appendChild(el("span"));
+
+    var ctl=el("div","capctl");
+    ctl.appendChild(sw);
+    var num=el("input");num.type="number";num.min="1";num.max="99.9";num.step="0.5";
+    var remembered=capEdits[f.name];
+    num.value=on?+(f.weekly_cap*100).toFixed(1):(remembered||95);
+    num.disabled=!on;
+    ctl.appendChild(num);ctl.appendChild(el("span","muted","%"));
+    row.appendChild(ctl);
+
+    var st=el("div","cell wide");
+    if(!on)st.appendChild(el("span","muted","No cap (up to 100%)"));
+    else if(f.weekly_cap_blocked){
+      st.appendChild(el("span","err","Paused by cap"));
+      if(f.weekly_cap_until)st.appendChild(el("small","","until "+abs(f.weekly_cap_until)));
+    }else st.appendChild(el("span","ok","In use"));
+    row.appendChild(st);
+
+    cb.addEventListener("change",function(){
+      if(cb.checked){num.disabled=false;saveCap(f,parseFloat(num.value)||95);}
+      else{capEdits[f.name]=parseFloat(num.value)||95;num.disabled=true;saveCap(f,null);}
+    });
+    num.addEventListener("change",function(){
+      var v=parseFloat(num.value);
+      if(!(v>0&&v<100)){showError("The cap must be above 0% and below 100%. Switch the cap off to allow 100%.");num.value=+(f.weekly_cap*100).toFixed(1);return;}
+      showError("");capEdits[f.name]=v;saveCap(f,v);
+    });
+    box.appendChild(row);
+  });
+}
+
+function saveCap(f,percent){
+  $("cap-saved").textContent="Saving...";
+  return api("PATCH","/v0/management/auth-files/fields",{name:f.name,weekly_cap:percent}).then(function(){
+    $("cap-saved").textContent="Saved";
+    setTimeout(function(){$("cap-saved").textContent="";},2000);
+    return loadCaps();
+  }).catch(function(e){$("cap-saved").textContent="";if(e.message!=="unauthorized")showError("Saving the cap failed: "+e.message);loadCaps();});
 }
 
 function selected(id){return settings.select_all||settings.accounts.indexOf(id)>=0;}
