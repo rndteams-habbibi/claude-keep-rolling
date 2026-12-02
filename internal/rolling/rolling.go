@@ -3,7 +3,9 @@
 package rolling
 
 import (
+	"fmt"
 	"math"
+	"math/rand/v2"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -45,6 +47,68 @@ type Settings struct {
 	Prompt    string   `yaml:"prompt" json:"prompt"`
 	SelectAll bool     `yaml:"select_all" json:"select_all"`
 	Accounts  []string `yaml:"accounts" json:"accounts"`
+	// DelayMinMinutes and DelayMaxMinutes bound a random delay after each
+	// five-hour reset, so pings do not land at the same minute every window.
+	// Both default to 1, which is the original fixed one-minute delay.
+	DelayMinMinutes float64 `yaml:"delay_min_minutes" json:"delay_min_minutes"`
+	DelayMaxMinutes float64 `yaml:"delay_max_minutes" json:"delay_max_minutes"`
+	// AccountDelays overrides the delay range per account ID.
+	AccountDelays map[string]DelayRange `yaml:"account_delays" json:"account_delays,omitempty"`
+}
+
+// DelayRange is a per-account delay override in minutes. A zero or missing
+// bound falls back to the global setting.
+type DelayRange struct {
+	Min float64 `yaml:"min" json:"min"`
+	Max float64 `yaml:"max" json:"max"`
+}
+
+// DefaultDelayMinutes is the original fixed delay after a reset.
+const DefaultDelayMinutes = 1
+
+// maxDelayMinutes keeps a delay well inside the five-hour window.
+const maxDelayMinutes = 120
+
+// DelayBounds returns the delay range for an account.
+func (s Settings) DelayBounds(accountID string) (time.Duration, time.Duration) {
+	lo, hi := s.DelayMinMinutes, s.DelayMaxMinutes
+	if override, ok := s.AccountDelays[accountID]; ok {
+		if override.Min > 0 {
+			lo = override.Min
+		}
+		if override.Max > 0 {
+			hi = override.Max
+		}
+	}
+	if hi < lo {
+		hi = lo
+	}
+	return minutes(lo), minutes(hi)
+}
+
+// PickDelay returns a uniformly random delay within the account's range.
+func (s Settings) PickDelay(accountID string, rng func(int64) int64) time.Duration {
+	lo, hi := s.DelayBounds(accountID)
+	if hi <= lo {
+		return lo
+	}
+	if rng == nil {
+		rng = rand.Int64N
+	}
+	// Whole seconds are enough and keep log lines readable.
+	span := int64((hi - lo) / time.Second)
+	return lo + time.Duration(rng(span+1))*time.Second
+}
+
+func minutes(v float64) time.Duration {
+	return time.Duration(v * float64(time.Minute)).Round(time.Second)
+}
+
+func validDelay(name string, v float64) error {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > maxDelayMinutes {
+		return fmt.Errorf("%s must be between 0 and %d minutes, got %v", name, maxDelayMinutes, v)
+	}
+	return nil
 }
 
 // ParseSettings reads the plugin config YAML. Missing or blank fields take defaults,
@@ -63,6 +127,25 @@ func ParseSettings(raw []byte) (Settings, error) {
 	}
 	if settings.Accounts == nil {
 		settings.Accounts = []string{}
+	}
+	if settings.DelayMinMinutes == 0 {
+		settings.DelayMinMinutes = DefaultDelayMinutes
+	}
+	if settings.DelayMaxMinutes == 0 {
+		settings.DelayMaxMinutes = settings.DelayMinMinutes
+	}
+	checks := map[string]float64{"delay_min_minutes": settings.DelayMinMinutes, "delay_max_minutes": settings.DelayMaxMinutes}
+	for id, d := range settings.AccountDelays {
+		checks["account_delays."+id+".min"] = d.Min
+		checks["account_delays."+id+".max"] = d.Max
+	}
+	for name, v := range checks {
+		if err := validDelay(name, v); err != nil {
+			return Settings{}, err
+		}
+	}
+	if settings.DelayMaxMinutes < settings.DelayMinMinutes {
+		return Settings{}, fmt.Errorf("delay_max_minutes (%v) is below delay_min_minutes (%v)", settings.DelayMaxMinutes, settings.DelayMinMinutes)
 	}
 	return settings, nil
 }
@@ -225,6 +308,9 @@ type Outcome struct {
 	Manual    bool
 	Scheduled time.Time
 	Mode      Mode
+	// Delay is how long after a five-hour reset the next ping goes out.
+	// Zero means ResetBuffer.
+	Delay time.Duration
 }
 
 // NextPing returns when the account should be pinged again. A failed manual
@@ -243,10 +329,18 @@ func NextPing(o Outcome) time.Time {
 		return next
 	}
 	if o.Limits.Mode() == ModeRolling {
-		if next, ok := afterReset(o.At, o.Limits.FiveHourReset, fiveHourMaxAhead); ok {
-			return next
+		delay := o.Delay
+		if delay <= 0 {
+			delay = ResetBuffer
 		}
-		return o.At.Add(WindowFallback)
+		if next, ok := afterReset(o.At, o.Limits.FiveHourReset, fiveHourMaxAhead); ok {
+			if o.Limits.FiveHourReset.After(o.At) {
+				// A normal future reset: ping the chosen delay after it.
+				return o.Limits.FiveHourReset.Add(delay)
+			}
+			return next // clock skew: retry shortly, the delay applies next window
+		}
+		return o.At.Add(WindowFallback - ResetBuffer + delay)
 	}
 	if next, ok := afterReset(o.At, o.Limits.WeeklyReset, weeklyMaxAhead); ok {
 		return next

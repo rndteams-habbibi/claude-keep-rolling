@@ -67,6 +67,8 @@ input[type=text],input[type=password],select{font:inherit;padding:7px 9px;border
 <div class="fields">
 <label class="field"><span>Model</span><select id="model"></select></label>
 <label class="field"><span>Prompt</span><input type="text" id="prompt"></label>
+<label class="field"><span>Delay after reset, min (minutes)</span><input type="number" id="delay-min" min="0" max="120" step="0.5"></label>
+<label class="field"><span>Delay after reset, max (minutes)</span><input type="number" id="delay-max" min="0" max="120" step="0.5"></label>
 </div>
 </section>
 </div>
@@ -159,7 +161,9 @@ function load(){
       model:(config.model||"").trim()||defaults.model,
       prompt:(config.prompt||"").trim()?config.prompt:defaults.prompt,
       select_all:typeof config.select_all==="boolean"?config.select_all:defaults.select_all,
-      accounts:Array.isArray(config.accounts)?config.accounts:[]
+      accounts:Array.isArray(config.accounts)?config.accounts:[],
+      delay_min_minutes:state.settings.delay_min_minutes,
+      delay_max_minutes:state.settings.delay_max_minutes
     };
     $("key-section").hidden=true;
     $("app").hidden=false;
@@ -180,6 +184,8 @@ function render(){
   pill.title=settings.select_all?"Every account is selected, including ones added later. Click to clear.":"Select every account, including ones added later.";
   if(document.activeElement!==$("model"))renderModels();
   if(document.activeElement!==$("prompt"))$("prompt").value=settings.prompt;
+  if(document.activeElement!==$("delay-min"))$("delay-min").value=settings.delay_min_minutes;
+  if(document.activeElement!==$("delay-max"))$("delay-max").value=settings.delay_max_minutes;
 
   var list=$("accounts");
   list.replaceChildren();
@@ -342,6 +348,15 @@ $("select-all").addEventListener("click",function(){
 });
 $("model").addEventListener("change",function(){if(this.value!==settings.model)save({model:this.value});});
 $("prompt").addEventListener("change",function(){var v=this.value.trim()?this.value:state.defaults.prompt;this.value=v;if(v!==settings.prompt)save({prompt:v});});
+function saveDelay(){
+  var lo=parseFloat($("delay-min").value),hi=parseFloat($("delay-max").value);
+  if(!(lo>=0&&lo<=120&&hi>=0&&hi<=120)){showError("Delays must be between 0 and 120 minutes.");render();return;}
+  if(hi<lo){hi=lo;$("delay-max").value=hi;}
+  showError("");
+  if(lo!==settings.delay_min_minutes||hi!==settings.delay_max_minutes)save({delay_min_minutes:lo,delay_max_minutes:hi});
+}
+$("delay-min").addEventListener("change",saveDelay);
+$("delay-max").addEventListener("change",saveDelay);
 $("key-form").addEventListener("submit",function(ev){
   ev.preventDefault();
   key=$("key-input").value.trim();

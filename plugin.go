@@ -120,6 +120,9 @@ func pluginRegistration() registration {
 				{Name: "prompt", Type: pluginapi.ConfigFieldTypeString, Description: "Message sent with each ping. Defaults to " + rolling.DefaultPrompt + "."},
 				{Name: "select_all", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Keep every Claude account rolling, including accounts added later. Defaults to true."},
 				{Name: "accounts", Type: pluginapi.ConfigFieldTypeArray, Description: "Account IDs to keep rolling when select_all is false."},
+				{Name: "delay_min_minutes", Type: pluginapi.ConfigFieldTypeNumber, Description: "Shortest random delay after a five-hour reset before the ping. Defaults to 1."},
+				{Name: "delay_max_minutes", Type: pluginapi.ConfigFieldTypeNumber, Description: "Longest random delay after a five-hour reset before the ping. Defaults to delay_min_minutes."},
+				{Name: "account_delays", Type: pluginapi.ConfigFieldTypeObject, Description: "Per-account delay overrides: {<account id>: {min: 2, max: 8}}."},
 			},
 		},
 	}

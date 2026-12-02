@@ -250,6 +250,8 @@ func (r *roller) ping(account pluginapi.HostAuthFileEntry, settings rolling.Sett
 		outcome.CooldownUntil = cooldownUntil(account.ID)
 	}
 
+	outcome.Delay = settings.PickDelay(account.ID, nil)
+
 	r.mu.Lock()
 	state := r.stateLocked(account.ID)
 	outcome.Scheduled = state.NextPingAt
