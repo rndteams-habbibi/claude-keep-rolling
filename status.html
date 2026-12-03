@@ -113,15 +113,17 @@ function $(id){return document.getElementById(id);}
 function el(tag,cls,text){var n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
 
 // Reuses the key the Management Center remembers, if any. The Center XOR-obfuscates
-// localStorage with a key derived from the host and user agent.
+// localStorage: v1 ("enc::v1::") masks with the host and user agent, v2
+// ("enc::v2::", newer Centers) with the host only.
 function centerKey(){
   try{
     var raw=localStorage.getItem("cli-proxy-auth");
     if(!raw)return "";
-    var prefix="enc::v1::";
-    if(raw.indexOf(prefix)===0){
-      var data=atob(raw.slice(prefix.length));
-      var mask=new TextEncoder().encode("cli-proxy-api-webui::secure-storage|"+location.host+"|"+navigator.userAgent);
+    var m=/^enc::v([12])::/.exec(raw);
+    if(m){
+      var data=atob(raw.slice(9));
+      var seed="cli-proxy-api-webui::secure-storage|"+location.host+(m[1]==="1"?"|"+navigator.userAgent:"");
+      var mask=new TextEncoder().encode(seed);
       var bytes=new Uint8Array(data.length);
       for(var i=0;i<data.length;i++)bytes[i]=data.charCodeAt(i)^mask[i%mask.length];
       raw=new TextDecoder().decode(bytes);
