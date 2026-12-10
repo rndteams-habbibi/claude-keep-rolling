@@ -422,3 +422,16 @@ func TestPluginEnabled(t *testing.T) {
 		t.Fatal("expected a parse error")
 	}
 }
+
+func TestSelectedAccountChainedOnlyWhenListed(t *testing.T) {
+	s := Settings{SelectAll: true, Accounts: []string{"listed"}}
+	if !s.SelectedAccount("local", false) {
+		t.Fatal("select_all should cover local accounts")
+	}
+	if s.SelectedAccount("phone", true) {
+		t.Fatal("select_all must not opt a chained account in")
+	}
+	if !s.SelectedAccount("listed", true) {
+		t.Fatal("a listed chained account should roll")
+	}
+}

@@ -42,7 +42,8 @@ input[type=text],input[type=password],select{font:inherit;padding:7px 9px;border
 .keybox{display:flex;gap:8px;padding:14px}
 .keybox input{flex:1}
 #saved,#cap-saved{margin-left:auto;font-size:12px;color:var(--muted)}
-.caprow{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 170px minmax(0,1.3fr);column-gap:12px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+.caprow{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,.9fr) minmax(0,.9fr) 170px 70px 50px minmax(0,1.1fr);column-gap:12px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+.caprow input.prio{width:58px}
 .caprow:last-child{border-bottom:0}
 .caprow.labels{color:var(--muted);font-size:12px;padding-top:8px;padding-bottom:8px}
 .capctl{display:flex;align-items:center;gap:8px}
@@ -55,14 +56,14 @@ input[type=number]{font:inherit;padding:5px 7px;border-radius:6px;border:1px sol
 .switch input:checked+span{background:var(--accent)}
 .switch input:checked+span:before{transform:translateX(14px)}
 .hint{padding:0 14px 12px;color:var(--muted);font-size:13px;margin:0;max-width:75ch}
-@media (max-width:720px){.caprow{grid-template-columns:minmax(0,1fr) 170px}.caprow .wide{display:none}}
+@media (max-width:720px){.caprow{grid-template-columns:minmax(0,1fr) 170px 70px 50px}.caprow .wide{display:none}}
 @media (max-width:720px){#accounts,.row{grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto}.row{grid-template-columns:subgrid}.row .cell.wide,.row.labels{display:none}}
 </style>
 </head>
 <body>
 <main>
 <div class="head"><h1>Claude Keep Rolling</h1><span class="version" id="version"></span></div>
-<p class="sub">Pings each selected Claude account a few minutes after its five-hour window resets, so a new window is always running, and sets a per-account weekly usage cap. Accounts without a five-hour limit, or whose weekly limit is used up, wait for the weekly reset instead.</p>
+<p class="sub">Pings each selected Claude account a few minutes after its five-hour window resets, so a new window is always running, and sets a per-account weekly usage cap, priority and on/off switch. Accounts without a five-hour limit, or whose weekly limit is used up, wait for the weekly reset instead. Chained accounts (behind another CLIProxyAPI, such as a phone) are listed too; they roll only when ticked one by one.</p>
 
 <section id="key-section" hidden>
 <div class="bar"><h2>Management key</h2></div>
@@ -77,8 +78,8 @@ input[type=number]{font:inherit;padding:5px 7px;border-radius:6px;border:1px sol
 </section>
 
 <section>
-<div class="bar"><h2>Weekly usage cap</h2><span id="cap-saved"></span></div>
-<p class="hint" style="padding-top:12px">The proxy stops sending requests to an account once its weekly usage reaches the cap, and moves its open conversations to other accounts. It uses the account again after the weekly reset, or as soon as you raise or switch off the cap. Turn the cap off to let the proxy use the account up to Claude's own 100% limit.</p>
+<div class="bar"><h2>Usage, weekly cap and routing</h2><span id="cap-saved"></span></div>
+<p class="hint" style="padding-top:12px">The proxy stops sending requests to an account once its weekly usage reaches the cap, and moves its open conversations to other accounts. It uses the account again after the weekly reset, or as soon as you raise or switch off the cap. Turn the cap off to let the proxy use the account up to Claude's own 100% limit. A higher priority is used first; Enabled takes the account in or out of rotation. <b>Chained</b> accounts sit behind another CLIProxyAPI (a phone); their usage is read from that proxy and their settings are saved to the api-keys entry in config.yaml.</p>
 <div id="caps"></div>
 </section>
 
@@ -198,29 +199,47 @@ function load(){
 }
 
 var capFiles=[];
+var capByID={};
 var capEdits={};
 function loadCaps(){
   return api("GET","/v0/management/auth-files").then(function(data){
     capFiles=(data.files||[]).filter(function(f){
       var p=(f.provider||f.type||"").toLowerCase();
-      return p==="claude"&&(f.account_type||"oauth")==="oauth";
+      var t=f.account_type||"oauth";
+      return p==="claude"&&(t==="oauth"||t==="chained");
     });
     capFiles.sort(function(a,b){return (a.email||a.name).localeCompare(b.email||b.name);});
+    capByID={};
+    capFiles.forEach(function(f){capByID[f.id]=f;});
     renderCaps();
+    if(state)render();
   }).catch(function(e){if(e.message!=="unauthorized")showError("Could not load accounts for weekly caps: "+e.message);});
 }
 
-function weeklyUsed(f){
-  var sig=(f.quota&&f.quota.signals)||{};
-  var raw=sig["Anthropic-Ratelimit-Unified-7d-Utilization"];
-  var v=parseFloat(raw);
+// Usage windows from the quota signals the proxy last observed for the account.
+function sigUsed(f,win){
+  var sig=(f&&f.quota&&f.quota.signals)||{};
+  var v=parseFloat(sig["Anthropic-Ratelimit-Unified-"+win+"-Utilization"]);
   return isNaN(v)?null:v;
 }
-function weeklyReset(f){
-  var sig=(f.quota&&f.quota.signals)||{};
-  var raw=parseFloat(sig["Anthropic-Ratelimit-Unified-7d-Reset"]);
+function sigReset(f,win){
+  var sig=(f&&f.quota&&f.quota.signals)||{};
+  var raw=parseFloat(sig["Anthropic-Ratelimit-Unified-"+win+"-Reset"]);
   return isNaN(raw)?null:new Date(raw*1000).toISOString();
 }
+function weeklyUsed(f){return sigUsed(f,"7d");}
+function weeklyReset(f){return sigReset(f,"7d");}
+function pctText(used){var pct=Math.round(used*100);if(used<1)pct=Math.min(pct,99);return pct+"%";}
+function usageCell(f,win,label,now){
+  var cell=el("div","cell wide");
+  var used=sigUsed(f,win);
+  if(used===null){cell.appendChild(el("span","muted","Unknown"));return cell;}
+  cell.appendChild(el("span",used>=1?"err":"",pctText(used)));
+  var rs=sigReset(f,win);
+  if(rs){cell.appendChild(el("small",""," resets "+rel(rs,now)));cell.title=label+" resets "+abs(rs);}
+  return cell;
+}
+function displayName(f){return f.email||f.label||f.name;}
 
 function renderCaps(){
   var box=$("caps");
@@ -230,24 +249,18 @@ function renderCaps(){
   box.replaceChildren();
   if(!capFiles.length){box.appendChild(el("p","empty","No Claude accounts."));return;}
   var labels=el("div","caprow labels");
-  ["Account","Weekly used","Cap","Status"].forEach(function(t,i){labels.appendChild(el("span",i===1||i===3?"wide":"",t));});
+  ["Account","5-hour","Weekly","Cap","Priority","Enabled","Status"].forEach(function(t,i){labels.appendChild(el("span",i===1||i===2||i===6?"wide":"",t));});
   box.appendChild(labels);
   capFiles.forEach(function(f){
     var row=el("div","caprow");
-    var name=el("div","name",f.email||f.name);
+    var name=el("div","name",displayName(f));
+    name.title=f.name;
+    if(f.chained){var via=el("span","tag","Chained");via.title="Via "+(f.base_url||"another proxy")+(f.upstream_error?" (usage read failing: "+f.upstream_error+")":"");name.appendChild(via);}
     if(f.disabled)name.appendChild(el("span","tag","Disabled"));
     row.appendChild(name);
 
-    var used=weeklyUsed(f);
-    var usedCell=el("div","cell wide");
-    if(used===null)usedCell.appendChild(el("span","muted","Unknown"));
-    else{
-      var pct=Math.round(used*100);if(used<1)pct=Math.min(pct,99);
-      usedCell.appendChild(el("span",used>=1?"err":"",pct+"%"));
-      var rs=weeklyReset(f);
-      if(rs){usedCell.appendChild(el("small",""," resets "+rel(rs,now)));usedCell.title="Weekly limit resets "+abs(rs);}
-    }
-    row.appendChild(usedCell);
+    row.appendChild(usageCell(f,"5h","Five-hour window",now));
+    row.appendChild(usageCell(f,"7d","Weekly limit",now));
 
     var on=typeof f.weekly_cap==="number"&&f.weekly_cap>0;
     var sw=el("label","switch");sw.title=on?"Cap on. Click to let the proxy use this account up to 100%.":"Cap off. Click to set a cap.";
@@ -263,8 +276,28 @@ function renderCaps(){
     ctl.appendChild(num);ctl.appendChild(el("span","muted","%"));
     row.appendChild(ctl);
 
+    var prio=el("input","prio");prio.type="number";prio.step="1";prio.min="-100";prio.max="100";
+    prio.value=typeof f.priority==="number"?f.priority:0;
+    prio.title="Routing priority. Higher is used first; 0 is the default.";
+    prio.setAttribute("aria-label","Priority for "+displayName(f));
+    prio.addEventListener("change",function(){
+      var v=parseInt(prio.value,10);
+      if(isNaN(v)){prio.value=f.priority||0;return;}
+      patchAccount(f,"/v0/management/auth-files/fields",{name:f.name,priority:v},"Saving the priority failed: ");
+    });
+    row.appendChild(prio);
+
+    var en=el("label","switch");en.title=f.disabled?"Disabled. Click to put the account back in rotation.":"Enabled. Click to take the account out of rotation.";
+    var enb=el("input");enb.type="checkbox";enb.checked=!f.disabled;enb.setAttribute("aria-label","Enable "+displayName(f));
+    en.appendChild(enb);en.appendChild(el("span"));
+    enb.addEventListener("change",function(){
+      patchAccount(f,"/v0/management/auth-files/status",{name:f.name,disabled:!enb.checked},"Changing the account state failed: ");
+    });
+    row.appendChild(en);
+
     var st=el("div","cell wide");
-    if(!on)st.appendChild(el("span","muted","No cap (up to 100%)"));
+    if(f.disabled)st.appendChild(el("span","muted","Out of rotation"));
+    else if(!on)st.appendChild(el("span","muted","No cap (up to 100%)"));
     else if(f.weekly_cap_blocked){
       st.appendChild(el("span","err","Paused by cap"));
       if(f.weekly_cap_until)st.appendChild(el("small","","until "+abs(f.weekly_cap_until)));
@@ -285,15 +318,22 @@ function renderCaps(){
 }
 
 function saveCap(f,percent){
-  $("cap-saved").textContent="Saving...";
-  return api("PATCH","/v0/management/auth-files/fields",{name:f.name,weekly_cap:percent}).then(function(){
-    $("cap-saved").textContent="Saved";
-    setTimeout(function(){$("cap-saved").textContent="";},2000);
-    return loadCaps();
-  }).catch(function(e){$("cap-saved").textContent="";if(e.message!=="unauthorized")showError("Saving the cap failed: "+e.message);loadCaps();});
+  return patchAccount(f,"/v0/management/auth-files/fields",{name:f.name,weekly_cap:percent},"Saving the cap failed: ");
 }
 
-function selected(id){return settings.select_all||settings.accounts.indexOf(id)>=0;}
+// Chained accounts are saved to config.yaml and re-created by a hot reload,
+// so their row is reloaded after a short pause.
+function patchAccount(f,path,body,failure){
+  $("cap-saved").textContent="Saving...";
+  return api("PATCH",path,body).then(function(){
+    $("cap-saved").textContent="Saved";
+    setTimeout(function(){$("cap-saved").textContent="";},2000);
+    return f.chained?new Promise(function(r){setTimeout(r,800);}).then(function(){return Promise.all([loadCaps(),load()]);}):loadCaps();
+  }).catch(function(e){$("cap-saved").textContent="";if(e.message!=="unauthorized")showError(failure+e.message);loadCaps();});
+}
+
+// Chained accounts roll only when listed, even with select_all (pings go through the other proxy).
+function selected(acc){return (settings.select_all&&!acc.chained)||settings.accounts.indexOf(acc.id)>=0;}
 
 function render(){
   var now=Date.parse(state.now)||Date.now();
@@ -317,14 +357,17 @@ function render(){
   list.appendChild(labels);
   state.accounts.forEach(function(acc){
     var row=el("div","row");
-    var box=el("input");box.type="checkbox";box.checked=selected(acc.id);box.disabled=acc.disabled;
+    var box=el("input");box.type="checkbox";box.checked=selected(acc);box.disabled=acc.disabled;
     box.setAttribute("aria-label","Keep "+acc.name+" rolling");
-    box.addEventListener("change",function(){toggle(acc.id,box.checked);});
+    if(acc.chained)box.title="Opt in: pings go through "+(acc.via||"the chained proxy")+" and start that account's five-hour window.";
+    box.addEventListener("change",function(){toggle(acc,box.checked);});
     row.appendChild(box);
 
     var name=el("div","name",acc.name);
+    if(acc.chained){var via=el("span","tag","Chained");via.title="Via "+(acc.via||"another proxy");name.appendChild(via);}
     if(acc.disabled)name.appendChild(el("span","tag","Disabled"));
     row.appendChild(name);
+    var cap=capByID[acc.id];
 
     var last=el("div","cell wide");
     if(acc.pinging){last.textContent="Pinging...";}
@@ -335,23 +378,29 @@ function render(){
     row.appendChild(last);
 
     var reset=el("div","cell wide");
-    if(acc.reset_at){reset.textContent=rel(acc.reset_at,now);reset.title=abs(acc.reset_at);}
+    var fiveReset=acc.reset_at||sigReset(cap,"5h");
+    if(fiveReset){reset.textContent=rel(fiveReset,now);reset.title=abs(fiveReset);}
     else reset.appendChild(el("span","muted",acc.mode==="no_five_hour"?"None":"Unknown"));
+    var fiveUsed=sigUsed(cap,"5h");
+    if(fiveUsed!==null)reset.appendChild(el("small","",pctText(fiveUsed)+" used"));
     row.appendChild(reset);
 
     var weekly=el("div","cell wide");
     var used=acc.weekly_utilization;
+    var weekReset=acc.weekly_reset_at;
+    // Newer usage observed by the proxy (requests, or the chained proxy's poll) wins over the last ping.
+    if(cap&&weeklyUsed(cap)!==null&&(typeof used!=="number"||!acc.last_ping_at||(cap.quota.observed_at&&Date.parse(cap.quota.observed_at)>Date.parse(acc.last_ping_at)))){used=weeklyUsed(cap);weekReset=weeklyReset(cap)||weekReset;}
     if(typeof used==="number"){
       var pct=Math.round(used*100);
       // Only a used-up limit reads 100%.
       if(used<1)pct=Math.min(pct,99);
       weekly.appendChild(el("span",used>=1?"err":"",pct+"% used"));
     }else weekly.appendChild(el("span","muted","Unknown"));
-    if(acc.weekly_reset_at){weekly.appendChild(el("small","","Resets "+rel(acc.weekly_reset_at,now)));weekly.title="Weekly limit resets "+abs(acc.weekly_reset_at);}
+    if(weekReset){weekly.appendChild(el("small","","Resets "+rel(weekReset,now)));weekly.title="Weekly limit resets "+abs(weekReset);}
     row.appendChild(weekly);
 
     var next=el("div","cell");
-    if(acc.disabled||!selected(acc.id))next.appendChild(el("span","muted","Not rolling"));
+    if(acc.disabled||!selected(acc))next.appendChild(el("span","muted",acc.chained&&!acc.disabled?"Not rolling (opt in)":"Not rolling"));
     else if(!acc.next_ping_at)next.appendChild(el("span","muted","Soon"));
     else{
       var when=rel(acc.next_ping_at,now);
@@ -382,13 +431,21 @@ function save(patch){
   }).catch(function(e){$("saved").textContent="";if(e.message!=="unauthorized")showError("Save failed: "+e.message);load();});
 }
 
-function toggle(id,on){
-  if(settings.select_all){
-    if(on)return;
-    save({select_all:false,accounts:state.accounts.map(function(a){return a.id;}).filter(function(x){return x!==id;})});
+function toggle(acc,on){
+  var id=acc.id;
+  var next=settings.accounts.filter(function(x){return x!==id;});
+  if(acc.chained){
+    // Opting a chained account in or out leaves select_all alone.
+    if(on)next.push(id);
+    save({accounts:next});
     return;
   }
-  var next=settings.accounts.filter(function(x){return x!==id;});
+  if(settings.select_all){
+    if(on)return;
+    var keep=state.accounts.filter(function(a){return a.id!==id&&(!a.chained||settings.accounts.indexOf(a.id)>=0);});
+    save({select_all:false,accounts:keep.map(function(a){return a.id;})});
+    return;
+  }
   if(on)next.push(id);
   save({select_all:false,accounts:next});
 }
@@ -400,7 +457,7 @@ function pingNow(id,btn){
 }
 
 function loadModels(){
-  var source=state.accounts.filter(function(a){return !a.disabled;})[0];
+  var source=state.accounts.filter(function(a){return !a.disabled&&!a.chained;})[0];
   if(models.length||!source)return;
   api("GET","/v8/management/credentials/models?name="+encodeURIComponent(source.id)).then(function(data){
     var seen={};
@@ -463,7 +520,9 @@ function renderModels(){
 }
 
 $("select-all").addEventListener("click",function(){
-  save(settings.select_all?{select_all:false,accounts:[]}:{select_all:true,accounts:[]});
+  // Keep chained opt-ins: select_all covers local accounts only.
+  var chainedIDs=state.accounts.filter(function(a){return a.chained&&settings.accounts.indexOf(a.id)>=0;}).map(function(a){return a.id;});
+  save(settings.select_all?{select_all:false,accounts:chainedIDs}:{select_all:true,accounts:chainedIDs});
 });
 $("model").addEventListener("change",function(){if(this.value!==settings.model)save({model:this.value});});
 $("prompt").addEventListener("change",function(){var v=this.value.trim()?this.value:state.defaults.prompt;this.value=v;if(v!==settings.prompt)save({prompt:v});});

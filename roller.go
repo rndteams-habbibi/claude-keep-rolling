@@ -185,7 +185,7 @@ func (r *roller) claimDue(accounts []pluginapi.HostAuthFileEntry, settings rolli
 	var due []pluginapi.HostAuthFileEntry
 	for _, account := range accounts {
 		present[account.ID] = true
-		if account.Disabled || !settings.Selected(account.ID) {
+		if account.Disabled || !settings.SelectedAccount(account.ID, isChained(account)) {
 			continue
 		}
 		state := r.stateLocked(account.ID)
@@ -355,7 +355,8 @@ type authListResponse struct {
 	Files []pluginapi.HostAuthFileEntry `json:"files"`
 }
 
-// listClaudeAccounts returns Claude OAuth accounts sorted by display name.
+// listClaudeAccounts returns Claude OAuth accounts and chained Claude accounts
+// (api keys that point at another CLIProxyAPI) sorted by display name.
 func listClaudeAccounts() ([]pluginapi.HostAuthFileEntry, error) {
 	raw, err := callHost(pluginabi.MethodHostAuthList, map[string]any{})
 	if err != nil {
@@ -367,7 +368,7 @@ func listClaudeAccounts() ([]pluginapi.HostAuthFileEntry, error) {
 	}
 	accounts := make([]pluginapi.HostAuthFileEntry, 0, len(list.Files))
 	for _, file := range list.Files {
-		if strings.TrimSpace(file.ID) == "" || !isClaudeOAuth(file) {
+		if strings.TrimSpace(file.ID) == "" || !(isClaudeOAuth(file) || isChained(file) && isClaude(file)) {
 			continue
 		}
 		accounts = append(accounts, file)
@@ -380,13 +381,22 @@ func listClaudeAccounts() ([]pluginapi.HostAuthFileEntry, error) {
 
 // isClaudeOAuth excludes Claude API-key credentials, which bill per request and have no usage window.
 func isClaudeOAuth(file pluginapi.HostAuthFileEntry) bool {
-	claude := strings.EqualFold(strings.TrimSpace(file.Provider), "claude") || strings.EqualFold(strings.TrimSpace(file.Type), "claude")
 	accountType := strings.TrimSpace(file.AccountType)
-	return claude && (accountType == "" || strings.EqualFold(accountType, "oauth"))
+	return isClaude(file) && (accountType == "" || strings.EqualFold(accountType, "oauth"))
+}
+
+func isClaude(file pluginapi.HostAuthFileEntry) bool {
+	return strings.EqualFold(strings.TrimSpace(file.Provider), "claude") || strings.EqualFold(strings.TrimSpace(file.Type), "claude")
+}
+
+// isChained reports a Claude account behind another CLIProxyAPI. Hosts from the
+// daniil/soonest-reset fork list those api keys with account_type "chained".
+func isChained(file pluginapi.HostAuthFileEntry) bool {
+	return strings.EqualFold(strings.TrimSpace(file.AccountType), "chained")
 }
 
 func accountName(account pluginapi.HostAuthFileEntry) string {
-	for _, name := range []string{account.Email, account.Label, account.Name, account.ID} {
+	for _, name := range []string{account.Email, account.Label, account.BaseURL, account.Name, account.ID} {
 		if strings.TrimSpace(name) != "" {
 			return name
 		}

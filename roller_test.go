@@ -94,3 +94,45 @@ func TestTruncate(t *testing.T) {
 		})
 	}
 }
+
+func TestClaimDueChainedNeedsExplicitOptIn(t *testing.T) {
+	now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	r := newRoller()
+	accounts := []pluginapi.HostAuthFileEntry{
+		{ID: "local", Provider: "claude"},
+		{ID: "phone", Provider: "claude", AccountType: "chained"},
+		{ID: "phone-listed", Provider: "claude", AccountType: "chained"},
+	}
+	settings := rolling.Settings{SelectAll: true, Accounts: []string{"phone-listed"}}
+	var claimed []string
+	for _, account := range r.claimDue(accounts, settings, now) {
+		claimed = append(claimed, account.ID)
+	}
+	if want := []string{"local", "phone-listed"}; !slices.Equal(claimed, want) {
+		t.Fatalf("claimed %v, want %v", claimed, want)
+	}
+}
+
+func TestAccountKinds(t *testing.T) {
+	cases := []struct {
+		entry          pluginapi.HostAuthFileEntry
+		oauth, chained bool
+	}{
+		{pluginapi.HostAuthFileEntry{Provider: "claude"}, true, false},
+		{pluginapi.HostAuthFileEntry{Provider: "claude", AccountType: "oauth"}, true, false},
+		{pluginapi.HostAuthFileEntry{Provider: "claude", AccountType: "api_key"}, false, false},
+		{pluginapi.HostAuthFileEntry{Provider: "claude", AccountType: "chained"}, false, true},
+		{pluginapi.HostAuthFileEntry{Type: "codex", AccountType: "chained"}, false, true},
+	}
+	for _, tc := range cases {
+		if got := isClaudeOAuth(tc.entry); got != tc.oauth {
+			t.Errorf("isClaudeOAuth(%+v) = %v", tc.entry, got)
+		}
+		if got := isChained(tc.entry); got != tc.chained {
+			t.Errorf("isChained(%+v) = %v", tc.entry, got)
+		}
+	}
+	if name := accountName(pluginapi.HostAuthFileEntry{ID: "claude:apikey:x", BaseURL: "http://phone:8317"}); name != "http://phone:8317" {
+		t.Errorf("chained account without email should show its proxy, got %q", name)
+	}
+}

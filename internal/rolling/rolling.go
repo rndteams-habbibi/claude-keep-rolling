@@ -155,6 +155,17 @@ func (s Settings) Selected(accountID string) bool {
 	return s.SelectAll || slices.Contains(s.Accounts, accountID)
 }
 
+// SelectedAccount is Selected for an account that may be chained: a Claude
+// account behind another CLIProxyAPI (a phone). Pinging one sends the message
+// through that proxy, so chained accounts roll only when listed explicitly;
+// select_all never opts them in.
+func (s Settings) SelectedAccount(accountID string, chained bool) bool {
+	if chained {
+		return slices.Contains(s.Accounts, accountID)
+	}
+	return s.Selected(accountID)
+}
+
 // HostConfigPath returns the CLIProxyAPI config file path the way the host resolves it:
 // the -config flag, otherwise config.yaml in the working directory.
 func HostConfigPath(args []string, workDir string) string {

@@ -119,7 +119,7 @@ func pluginRegistration() registration {
 				{Name: "model", Type: pluginapi.ConfigFieldTypeString, Description: "Model used for each ping. Defaults to " + rolling.DefaultModel + "."},
 				{Name: "prompt", Type: pluginapi.ConfigFieldTypeString, Description: "Message sent with each ping. Defaults to " + rolling.DefaultPrompt + "."},
 				{Name: "select_all", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Keep every Claude account rolling, including accounts added later. Defaults to true."},
-				{Name: "accounts", Type: pluginapi.ConfigFieldTypeArray, Description: "Account IDs to keep rolling when select_all is false."},
+				{Name: "accounts", Type: pluginapi.ConfigFieldTypeArray, Description: "Account IDs to keep rolling when select_all is false. Chained accounts (behind another CLIProxyAPI) roll only when listed here, even with select_all."},
 				{Name: "delay_min_minutes", Type: pluginapi.ConfigFieldTypeNumber, Description: "Shortest random delay after a five-hour reset before the ping. Defaults to 1."},
 				{Name: "delay_max_minutes", Type: pluginapi.ConfigFieldTypeNumber, Description: "Longest random delay after a five-hour reset before the ping. Defaults to delay_min_minutes."},
 				{Name: "account_delays", Type: pluginapi.ConfigFieldTypeObject, Description: "Per-account delay overrides: {<account id>: {min: 2, max: 8}}."},
@@ -148,10 +148,15 @@ func handleManagement(req managementRequest) managementResponse {
 }
 
 type accountView struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Disabled   bool       `json:"disabled"`
-	Selected   bool       `json:"selected"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Disabled bool   `json:"disabled"`
+	Selected bool   `json:"selected"`
+	// Chained accounts sit behind another CLIProxyAPI and roll only when listed.
+	Chained    bool       `json:"chained,omitempty"`
+	Via        string     `json:"via,omitempty"`
+	AuthIndex  string     `json:"auth_index,omitempty"`
+	Priority   int        `json:"priority,omitempty"`
 	Pinging    bool       `json:"pinging"`
 	LastPingAt *time.Time `json:"last_ping_at,omitempty"`
 	LastOK     bool       `json:"last_ok"`
@@ -185,11 +190,18 @@ func buildState(now time.Time) stateView {
 		return view
 	}
 	for _, account := range accounts {
+		chained := isChained(account)
 		item := accountView{
-			ID:       account.ID,
-			Name:     accountName(account),
-			Disabled: account.Disabled,
-			Selected: settings.Selected(account.ID),
+			ID:        account.ID,
+			Name:      accountName(account),
+			Disabled:  account.Disabled,
+			Selected:  settings.SelectedAccount(account.ID, chained),
+			Chained:   chained,
+			AuthIndex: account.AuthIndex,
+			Priority:  account.Priority,
+		}
+		if chained {
+			item.Via = account.BaseURL
 		}
 		if state, ok := keeper.snapshot(account.ID); ok {
 			item.Pinging = state.Pinging
