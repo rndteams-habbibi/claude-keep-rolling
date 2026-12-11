@@ -9,7 +9,7 @@
 @media (prefers-color-scheme:dark){:root{--bg:#17181c;--fg:#e8e9ed;--muted:#9ca3af;--line:#2c2f36;--panel:#1e2026;--ok:#4ade80;--err:#f87171}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:920px;margin:0 auto;padding:24px 20px 48px}
+main{max-width:980px;margin:0 auto;padding:24px 20px 48px}
 h1{font-size:20px;margin:0}
 h2{font-size:15px;margin:0}
 .sub{color:var(--muted);margin:4px 0 20px}
@@ -58,12 +58,39 @@ input[type=number]{font:inherit;padding:5px 7px;border-radius:6px;border:1px sol
 .hint{padding:0 14px 12px;color:var(--muted);font-size:13px;margin:0;max-width:75ch}
 @media (max-width:720px){.caprow{grid-template-columns:minmax(0,1fr) 170px 70px 50px}.caprow .wide{display:none}}
 @media (max-width:720px){#accounts,.row{grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto}.row{grid-template-columns:subgrid}.row .cell.wide,.row.labels{display:none}}
+.pace-top{display:flex;flex-wrap:wrap;align-items:center;gap:14px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.pace-top .grow{flex:1}
+.pace-chart{padding:10px 14px 4px}
+.pace-chart svg{width:100%;height:auto;display:block}
+.pace-chart .axis{stroke:var(--line);stroke-width:1}
+.pace-chart .grid{stroke:var(--line);stroke-width:1;stroke-dasharray:2 4}
+.pace-chart .curve{fill:none;stroke:var(--accent);stroke-width:2}
+.pace-chart .curve.custom{stroke-dasharray:5 4;stroke-width:1.5;opacity:.8}
+.pace-chart text{fill:var(--muted);font-size:11px}
+.pace-chart .gap{stroke-width:2}
+.pace-chart .dot-label{fill:var(--fg);font-size:11px}
+.pacerow{display:grid;grid-template-columns:22px minmax(0,1.5fr) 52px minmax(0,1.5fr) 84px 196px;column-gap:12px;align-items:center;padding:9px 14px;border-bottom:1px solid var(--line)}
+.pacerow.labels{color:var(--muted);font-size:12px;padding-top:8px;padding-bottom:8px}
+.pacerow.next{background:color-mix(in srgb,var(--accent) 9%,transparent)}
+.pacerow:last-child{border-bottom:0}
+.meter{position:relative;height:8px;border-radius:4px;background:var(--line);margin:4px 0 2px}
+.meter .used{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--ok)}
+.meter .used.over{background:var(--err)}
+.meter .plan{position:absolute;top:-3px;width:2px;height:14px;background:var(--fg)}
+.meter .cap{position:absolute;top:-3px;width:2px;height:14px;background:var(--err);opacity:.6}
+.curvebox{display:flex;gap:6px;align-items:center;flex-wrap:nowrap}
+.curvebox input[type=text]{flex:1;min-width:0;width:auto;padding:4px 7px;font-size:12px}
+.pacerow small{display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pace-settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));align-items:end;gap:12px;padding:12px 14px;border-top:1px solid var(--line)}
+.pace-settings input[type=text],.pace-settings input[type=number],.pace-settings select{width:100%;height:34px;padding:5px 8px}
+#pace-saved{margin-left:auto;font-size:12px;color:var(--muted)}
+@media (max-width:720px){.pacerow{grid-template-columns:24px minmax(0,1fr) minmax(0,1.2fr) 90px}.pacerow .wide{display:none}}
 </style>
 </head>
 <body>
 <main>
 <div class="head"><h1>Claude Keep Rolling</h1><span class="version" id="version"></span></div>
-<p class="sub">Pings each selected Claude account a few minutes after its five-hour window resets, so a new window is always running, and sets a per-account weekly usage cap, priority and on/off switch. Accounts without a five-hour limit, or whose weekly limit is used up, wait for the weekly reset instead. Chained accounts (behind another CLIProxyAPI, such as a phone) are listed too; they roll only when ticked one by one.</p>
+<p class="sub">Pings each selected Claude account a few minutes after its five-hour window resets, so a new window is always running, and sets a per-account weekly usage cap, priority, on/off switch and weekly pacing plan. Accounts without a five-hour limit, or whose weekly limit is used up, wait for the weekly reset instead. Chained accounts (behind another CLIProxyAPI, such as a phone) are listed too; they roll only when ticked one by one.</p>
 
 <section id="key-section" hidden>
 <div class="bar"><h2>Management key</h2></div>
@@ -81,6 +108,25 @@ input[type=number]{font:inherit;padding:5px 7px;border-radius:6px;border:1px sol
 <div class="bar"><h2>Usage, weekly cap and routing</h2><span id="cap-saved"></span></div>
 <p class="hint" style="padding-top:12px">The proxy stops sending requests to an account once its weekly usage reaches the cap, and moves its open conversations to other accounts. It uses the account again after the weekly reset, or as soon as you raise or switch off the cap. Turn the cap off to let the proxy use the account up to Claude's own 100% limit. A higher priority is used first; Enabled takes the account in or out of rotation. <b>Chained</b> accounts sit behind another CLIProxyAPI (a phone); their usage is read from that proxy and their settings are saved to the api-keys entry in config.yaml.</p>
 <div id="caps"></div>
+</section>
+
+<section id="pace-section" hidden>
+<div class="bar"><h2>Weekly pacing</h2><span id="pace-strategy" class="tag"></span><span id="pace-saved"></span></div>
+<div class="pace-top">
+<label class="switch" title="Route new conversations to the account furthest behind its weekly plan"><input type="checkbox" id="pace-on" aria-label="Paced routing"><span></span></label>
+<div class="grow"><b id="pace-on-label">Paced routing</b><div class="muted" id="pace-next" style="font-size:12px"></div></div>
+<button class="small" type="button" id="pace-refresh" title="Read every account's usage from Anthropic and the chained proxies now">Refresh usage</button>
+</div>
+<p class="hint" style="padding-top:10px">Each account gets its own weekly plan, counted from the start of <i>its</i> week: the line shows how much of the weekly cap it may have used by each day. New conversations go to the account furthest <b>behind</b> its plan; running conversations stay where they are until the cap or a real limit. Nothing is ever refused: if every account is ahead, the least-ahead one is used. With paced routing off, this panel previews what it would do.</p>
+<div class="pace-chart" id="pace-chart"></div>
+<p class="hint" id="pace-legend" style="font-size:12px">Solid line: the global plan. Dashed line: an account's own plan (its own curve or a weekly cap below 100%). Dot: weekly usage now; tick: where the plan says it should be today. Dot below its tick = behind plan (gets new conversations first).</p>
+<div id="pace-rows"></div>
+<div class="pace-settings">
+<label class="field"><span>Weekly plan (day:% of cap, comma-separated)</span><input type="text" id="pace-curve" placeholder="3:60, 7:100"></label>
+<label class="field"><span>Avoid accounts whose 5-hour window is above (%)</span><input type="number" id="pace-avoid" min="0" max="100" step="1"></label>
+<label class="field"><span>Landing boost near reset (%, 100 = off)</span><input type="number" id="pace-landing" min="100" max="110" step="1"></label>
+<label class="field"><span>Read OAuth usage every</span><select id="pace-poll"><option value="">Default (5m when paced)</option><option value="2m">2 minutes</option><option value="5m">5 minutes</option><option value="10m">10 minutes</option><option value="15m">15 minutes</option><option value="off">Off</option></select></label>
+</div>
 </section>
 
 <section>
@@ -195,6 +241,7 @@ function load(){
     render();
     loadModels();
     loadCaps();
+    loadPacing();
   }).catch(function(e){if(e.message!=="unauthorized")showError(e.message);});
 }
 
@@ -518,6 +565,205 @@ function renderModels(){
   });
   select.value=settings.model;
 }
+
+// ---- Weekly pacing (CLIProxyAPI fork: /v0/management/pacing) ----
+var pacing=null;
+var pacingMissing=false;
+var paceFallback="soonest-reset";
+var paceDirty=false;
+var PACE_COLORS=["#2563eb","#16a34a","#9333ea","#0891b2","#db2777","#65a30d","#4f46e5","#0d9488"];
+function curveText(pairs){
+  return (pairs||[]).filter(function(p){return p[0]>0;}).map(function(p){return +p[0].toFixed(2)+":"+Math.round(p[1]*1000)/10;}).join(", ");
+}
+function parseCurveText(text){
+  var t=(text||"").trim();
+  if(!t)return null;
+  return t.split(/[,;]+/).map(function(part){
+    var m=/^\s*(\d+(?:\.\d+)?)\s*[:=]\s*(\d+(?:\.\d+)?)\s*%?\s*$/.exec(part);
+    if(!m)throw new Error("Write the plan as day:percent pairs, e.g. 3:60, 7:100 (\""+part.trim()+"\" is not).");
+    return [parseFloat(m[1]),parseFloat(m[2])];
+  });
+}
+function loadPacing(){
+  if(pacingMissing)return Promise.resolve();
+  return api("GET","/v0/management/pacing").then(function(data){
+    pacing=data;
+    if(data.strategy&&data.strategy!=="paced")paceFallback=data.strategy;
+    renderPacing();
+  }).catch(function(e){
+    if(e.message==="unauthorized")return;
+    if(/404|not found/i.test(e.message)){pacingMissing=true;$("pace-section").hidden=true;return;}
+    showError("Could not load pacing: "+e.message);
+  });
+}
+function paceCredentials(){
+  var block=(pacing&&pacing.providers&&pacing.providers.claude)||{};
+  return block.credentials||[];
+}
+function paceEditing(){var a=document.activeElement;return a&&$("pace-section").contains(a)&&(a.tagName==="INPUT"||a.tagName==="SELECT")&&a.type!=="checkbox";}
+function renderPacing(){
+  if(!pacing)return;
+  $("pace-section").hidden=false;
+  var on=pacing.strategy==="paced";
+  $("pace-on").checked=on;
+  $("pace-on-label").textContent=on?"Paced routing is on":"Paced routing is off";
+  $("pace-strategy").textContent="strategy: "+(pacing.strategy||"round-robin");
+  var block=(pacing.providers&&pacing.providers.claude)||{};
+  $("pace-next").textContent=(on?"Next new conversation goes to ":"With pacing on, the next new conversation would go to ")+(block.next_new_session||"no available account")+
+    (pacing.poll_oauth_usage&&pacing.poll_oauth_usage!=="0s"?" · usage read every "+pacing.poll_oauth_usage:" · usage known only from traffic");
+  if(!paceEditing()){
+    var cfg=pacing.config||{};
+    $("pace-curve").value=curveText(pacing.curve);
+    $("pace-curve").title="Stored: "+(cfg.curve&&cfg.curve.length?pacing.curve_text:"default ("+pacing.curve_text+")");
+    $("pace-avoid").value=Math.round((pacing.avoid_5h_above||0)*100);
+    $("pace-landing").value=Math.round((pacing.landing||1)*100);
+    var poll=cfg.poll_oauth_usage||"";
+    if(poll==="0")poll="off";
+    var sel=$("pace-poll");
+    if(poll&&!Array.prototype.some.call(sel.options,function(o){return o.value===poll;})){var o=el("option","",poll);o.value=poll;sel.appendChild(o);}
+    sel.value=poll;
+  }
+  renderPaceChart();
+  renderPaceRows(block.next_new_session);
+}
+function renderPaceChart(){
+  var W=640,H=220,L=36,R=26,T=10,B=26;
+  var x=function(d){return L+(W-L-R)*d/7;};
+  var y=function(f){return T+(H-T-B)*(1-Math.min(f,1.1)/1.1);};
+  var NS="http://www.w3.org/2000/svg";
+  var svg=document.createElementNS(NS,"svg");
+  svg.setAttribute("viewBox","0 0 "+W+" "+H);
+  svg.setAttribute("role","img");
+  svg.setAttribute("aria-label","Weekly plan and each account's usage");
+  function add(tag,attrs,text){var n=document.createElementNS(NS,tag);for(var k in attrs)n.setAttribute(k,attrs[k]);if(text!==undefined)n.textContent=text;svg.appendChild(n);return n;}
+  [0,.25,.5,.75,1].forEach(function(f){add("line",{x1:L,x2:W-R,y1:y(f),y2:y(f),"class":f?"grid":"axis"});add("text",{x:L-6,y:y(f)+4,"text-anchor":"end"},Math.round(f*100)+"%");});
+  for(var d=0;d<=7;d++)add("text",{x:x(d),y:H-8,"text-anchor":"middle"},d===0?"start":"day "+d);
+  function path(pairs,scale){return pairs.map(function(p,i){return (i?"L":"M")+x(p[0]).toFixed(1)+" "+y(p[1]*scale).toFixed(1);}).join(" ");}
+  add("path",{d:path(pacing.curve||[],1),"class":"curve"}).appendChild(document.createElementNS(NS,"title")).textContent="Global plan: "+pacing.curve_text;
+  var creds=paceCredentials().filter(function(c){return c.known&&c.group!=="disabled";});
+  creds.forEach(function(c,i){
+    var color=PACE_COLORS[i%PACE_COLORS.length];
+    var cap=(c.cap_pct||100)/100;
+    var curve=c.curve||pacing.curve||[];
+    if(c.curve||cap<0.999){var p=add("path",{d:path(curve,cap),"class":"curve custom",style:"stroke:"+color});p.appendChild(document.createElementNS(NS,"title")).textContent=c.label+" plan ("+(c.curve?"own curve":"global")+(cap<0.999?", cap "+Math.round(cap*100)+"%":"")+")";}
+    var cx=x(c.elapsed_days),used=c.used_pct/100,plan=c.allowance_pct/100;
+    add("line",{x1:cx,x2:cx,y1:y(used),y2:y(plan),"class":"gap",style:"stroke:"+color,opacity:.55});
+    add("line",{x1:cx-6,x2:cx+6,y1:y(plan),y2:y(plan),style:"stroke:"+color,"stroke-width":2});
+    var dot=add("circle",{cx:cx,cy:y(used),r:5,fill:color});
+    dot.appendChild(document.createElementNS(NS,"title")).textContent=c.label+": day "+c.elapsed_days.toFixed(1)+", used "+c.used_pct+"%, plan "+c.allowance_pct+"%";
+    add("text",{x:cx+8,y:y(used)+4,"class":"dot-label"},(c.label||"").split("@")[0].slice(0,18));
+  });
+  var box=$("pace-chart");box.replaceChildren(svg);
+}
+function renderPaceRows(next){
+  var box=$("pace-rows");
+  if(paceEditing()&&box.contains(document.activeElement))return;
+  box.replaceChildren();
+  var creds=paceCredentials();
+  if(!creds.length){box.appendChild(el("p","empty","No Claude accounts with a weekly window yet."));return;}
+  var labels=el("div","pacerow labels");
+  ["#","Account","Day","Used vs plan","Position","Own plan (day:%)"].forEach(function(t,i){labels.appendChild(el("span",i===2||i===5?"wide":"",t));});
+  box.appendChild(labels);
+  var colorIdx=0;
+  creds.forEach(function(c){
+    var row=el("div","pacerow"+(c.label===next&&c.group!=="disabled"&&c.group!=="weekly-cap-reached"?" next":""));
+    var color=c.known&&c.group!=="disabled"?PACE_COLORS[(colorIdx++)%PACE_COLORS.length]:"";
+    var rank=el("span","",c.rank?String(c.rank):"–");
+    if(color)rank.style.cssText="color:"+color+";font-weight:600";
+    row.appendChild(rank);
+    var name=el("div","name",c.label||c.id);name.title=c.id;
+    if(c.chained)name.appendChild(el("span","tag","Chained"));
+    if(row.className.indexOf("next")>=0){row.title="The next new conversation goes to this account";rank.textContent="▶";}
+    row.appendChild(name);
+    row.appendChild(el("span","wide",c.known?c.elapsed_days.toFixed(1)+" / 7":"–"));
+    var meterCell=el("div","");
+    if(c.known){
+      var m=el("div","meter");
+      var u=el("div","used"+(c.used_pct>c.allowance_pct?" over":""));u.style.width=Math.min(c.used_pct,100)+"%";m.appendChild(u);
+      var pl=el("div","plan");pl.style.left="calc("+Math.min(c.allowance_pct,100)+"% - 1px)";pl.title="Plan by now: "+c.allowance_pct+"%";m.appendChild(pl);
+      if(c.cap_pct&&c.cap_pct<100){var cp=el("div","cap");cp.style.left="calc("+c.cap_pct+"% - 1px)";cp.title="Weekly cap "+c.cap_pct+"%";m.appendChild(cp);}
+      meterCell.appendChild(m);
+      var five=typeof c.five_hour_pct==="number"?" · 5h "+Math.round(c.five_hour_pct)+"%":"";
+      var mt=el("small","muted",Math.round(c.used_pct)+"% used · plan "+Math.round(c.allowance_pct)+"%"+five);mt.title=c.used_pct+"% used, plan "+c.allowance_pct+"% by now (weekly reset "+abs(c.reset)+")";meterCell.appendChild(mt);
+    }else meterCell.appendChild(el("span","muted",c.group==="disabled"?"Out of rotation":"Usage unknown"));
+    row.appendChild(meterCell);
+    var pos=el("div","");
+    if(c.group==="disabled")pos.appendChild(el("span","muted","Disabled"));
+    else if(c.group==="weekly-cap-reached")pos.appendChild(el("span","err","Cap reached"));
+    else if(!c.known)pos.appendChild(el("span","muted","Unknown"));
+    else{
+      var b=c.behind_pct;
+      var bs=el("span",b>=0?"ok":"err",b>=0?Math.round(b)+" pts behind":Math.round(-b)+" pts ahead");bs.title="Plan by now minus used, in percentage points of the whole weekly quota";pos.appendChild(bs);
+      if(c.group==="5h-nearly-full")pos.appendChild(el("small","muted","5h nearly full"));
+    }
+    row.appendChild(pos);
+    row.appendChild(paceCurveCell(c));
+    box.appendChild(row);
+  });
+}
+function paceCurveCell(c){
+  var cell=el("div","curvebox wide");
+  if(c.group==="disabled"&&!c.curve_override){cell.appendChild(el("span","muted","–"));return cell;}
+  var own=!!c.curve_override;
+  var sw=el("label","switch");sw.title=own?"Own plan. Click to use the global plan.":"Global plan. Click to give this account its own plan.";
+  var cb=el("input");cb.type="checkbox";cb.checked=own;cb.setAttribute("aria-label","Own weekly plan for "+(c.label||c.id));
+  sw.appendChild(cb);sw.appendChild(el("span"));cell.appendChild(sw);
+  var input=el("input");input.type="text";input.placeholder=curveText(pacing.curve);
+  input.value=own?curveText(c.curve):"";input.disabled=!own;
+  input.title="day:% of cap pairs, e.g. 2:50, 7:100";
+  cell.appendChild(input);
+  if(!own)input.placeholder="global: "+curveText(pacing.curve);
+  cb.addEventListener("change",function(){
+    if(cb.checked){input.disabled=false;input.value=curveText(pacing.curve);input.focus();}
+    else savePaceCurve(c,null);
+  });
+  input.addEventListener("change",function(){
+    try{var pts=parseCurveText(input.value);}catch(e){showError(e.message);return;}
+    showError("");savePaceCurve(c,pts);
+  });
+  return cell;
+}
+function savePaceCurve(c,points){
+  $("pace-saved").textContent="Saving...";
+  return api("PATCH","/v0/management/auth-files/fields",{name:c.id,pacing_curve:points}).then(function(){
+    paceSaved();
+    return new Promise(function(r){setTimeout(r,c.chained?800:150);}).then(function(){document.activeElement&&document.activeElement.blur();return Promise.all([loadPacing(),loadCaps()]);});
+  }).catch(function(e){$("pace-saved").textContent="";if(e.message!=="unauthorized")showError("Saving the plan failed: "+e.message);loadPacing();});
+}
+function paceSaved(){$("pace-saved").textContent="Saved";setTimeout(function(){$("pace-saved").textContent="";},2000);}
+function savePacing(patch){
+  $("pace-saved").textContent="Saving...";
+  return api("PATCH","/v0/management/pacing/config",patch).then(function(){
+    paceSaved();showError("");
+    // The proxy reloads its config in the background.
+    return new Promise(function(r){setTimeout(r,700);}).then(loadPacing);
+  }).catch(function(e){$("pace-saved").textContent="";if(e.message!=="unauthorized")showError("Saving pacing failed: "+e.message);loadPacing();});
+}
+$("pace-on").addEventListener("change",function(){
+  savePacing({strategy:this.checked?"paced":(paceFallback==="paced"?"soonest-reset":paceFallback)});
+});
+$("pace-curve").addEventListener("change",function(){
+  var pts;
+  try{pts=parseCurveText(this.value);}catch(e){showError(e.message);return;}
+  savePacing({curve:pts});
+});
+$("pace-avoid").addEventListener("change",function(){
+  var v=parseFloat(this.value);
+  if(!(v>=0&&v<=100)){showError("Use 0 (off) to 100.");loadPacing();return;}
+  savePacing({avoid_5h_above:v});
+});
+$("pace-landing").addEventListener("change",function(){
+  var v=parseFloat(this.value);
+  if(!(v>=100&&v<=110)){showError("Landing boost is 100 (off) to 110.");loadPacing();return;}
+  savePacing({landing:v===100?null:v});
+});
+$("pace-poll").addEventListener("change",function(){savePacing({poll_oauth_usage:this.value||null});});
+$("pace-refresh").addEventListener("click",function(){
+  var btn=this;btn.disabled=true;btn.textContent="Refreshing...";
+  api("POST","/v0/management/pacing/refresh").then(function(data){pacing=data;renderPacing();loadCaps();})
+    .catch(function(e){if(e.message!=="unauthorized")showError("Refresh failed: "+e.message);})
+    .finally(function(){btn.disabled=false;btn.textContent="Refresh usage";});
+});
 
 $("select-all").addEventListener("click",function(){
   // Keep chained opt-ins: select_all covers local accounts only.
