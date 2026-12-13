@@ -113,18 +113,19 @@ input[type=number]{font:inherit;padding:5px 7px;border-radius:6px;border:1px sol
 <section id="pace-section" hidden>
 <div class="bar"><h2>Weekly pacing</h2><span id="pace-strategy" class="tag"></span><span id="pace-saved"></span></div>
 <div class="pace-top">
-<label class="switch" title="Route new conversations to the account furthest behind its weekly plan"><input type="checkbox" id="pace-on" aria-label="Paced routing"><span></span></label>
+<label class="switch" title="Route new conversations to the account that most needs usage to reach its cap by its reset"><input type="checkbox" id="pace-on" aria-label="Paced routing"><span></span></label>
 <div class="grow"><b id="pace-on-label">Paced routing</b><div class="muted" id="pace-next" style="font-size:12px"></div></div>
 <button class="small" type="button" id="pace-refresh" title="Read every account's usage from Anthropic and the chained proxies now">Refresh usage</button>
 </div>
-<p class="hint" style="padding-top:10px">Each account gets its own weekly plan, counted from the start of <i>its</i> week: the line shows how much of the weekly cap it may have used by each day. New conversations go to the account furthest <b>behind</b> its plan; running conversations stay where they are until the cap or a real limit. Nothing is ever refused: if every account is ahead, the least-ahead one is used. With paced routing off, this panel previews what it would do.</p>
+<p class="hint" style="padding-top:10px">Each account should reach its weekly cap just before <i>its own</i> reset. Every time a conversation starts, what each account has left (cap − used) is spread over the hours until its reset, following the plan's shape (more early in the week, less later). The account that needs the <b>highest usage rate</b> (%/hour) over the next day gets the new conversation. Little time left and a lot unused means a high rate. As an account gets used its rate drops, so the load moves on by itself. Running conversations stay where they are, except in the <b>rescue window</b> just before an account's reset: then they move onto it so its quota is not lost. Nothing is ever refused. With paced routing off, this panel previews what it would do.</p>
 <div class="pace-chart" id="pace-chart"></div>
-<p class="hint" id="pace-legend" style="font-size:12px">Solid line: the global plan. Dashed line: an account's own plan (its own curve or a weekly cap below 100%). Dot: weekly usage now; tick: where the plan says it should be today. Dot below its tick = behind plan (gets new conversations first).</p>
+<p class="hint" id="pace-legend" style="font-size:12px">Solid line: the global plan. Dashed line: an account's own plan (its own curve or a weekly cap below 100%). Dot: weekly usage now; tick: where the plan says it should be today. Dot below its tick = behind the plan. The ranking itself uses each account's required rate (right column), which also counts the hours left.</p>
 <div id="pace-rows"></div>
 <div class="pace-settings">
 <label class="field"><span>Weekly plan (day:% of cap, comma-separated)</span><input type="text" id="pace-curve" placeholder="3:60, 7:100"></label>
 <label class="field"><span>Avoid accounts whose 5-hour window is above (%)</span><input type="number" id="pace-avoid" min="0" max="100" step="1"></label>
-<label class="field"><span>Landing boost near reset (%, 100 = off)</span><input type="number" id="pace-landing" min="100" max="110" step="1"></label>
+<label class="field"><span>Reach the cap this long before the reset</span><select id="pace-land"><option value="">Default (1 hour)</option><option value="0">At the reset</option><option value="30m">30 minutes</option><option value="1h">1 hour</option><option value="2h">2 hours</option><option value="3h">3 hours</option></select></label>
+<label class="field"><span>Rescue window (move running chats onto an account this close to its reset)</span><select id="pace-rescue"><option value="">Default (6 hours)</option><option value="0">Off</option><option value="3h">3 hours</option><option value="6h">6 hours</option><option value="12h">12 hours</option><option value="24h">24 hours</option></select></label>
 <label class="field"><span>Read OAuth usage every</span><select id="pace-poll"><option value="">Default (5m when paced)</option><option value="2m">2 minutes</option><option value="5m">5 minutes</option><option value="10m">10 minutes</option><option value="15m">15 minutes</option><option value="off">Off</option></select></label>
 </div>
 </section>
@@ -616,7 +617,8 @@ function renderPacing(){
     $("pace-curve").value=curveText(pacing.curve);
     $("pace-curve").title="Stored: "+(cfg.curve&&cfg.curve.length?pacing.curve_text:"default ("+pacing.curve_text+")");
     $("pace-avoid").value=Math.round((pacing.avoid_5h_above||0)*100);
-    $("pace-landing").value=Math.round((pacing.landing||1)*100);
+    setDurationSelect($("pace-land"),cfg.land_before||"");
+    setDurationSelect($("pace-rescue"),cfg.rescue_window||"");
     var poll=cfg.poll_oauth_usage||"";
     if(poll==="0")poll="off";
     var sel=$("pace-poll");
@@ -651,7 +653,8 @@ function renderPaceChart(){
     add("line",{x1:cx-6,x2:cx+6,y1:y(plan),y2:y(plan),style:"stroke:"+color,"stroke-width":2});
     var dot=add("circle",{cx:cx,cy:y(used),r:5,fill:color});
     dot.appendChild(document.createElementNS(NS,"title")).textContent=c.label+": day "+c.elapsed_days.toFixed(1)+", used "+c.used_pct+"%, plan "+c.allowance_pct+"%";
-    add("text",{x:cx+8,y:y(used)+4,"class":"dot-label"},(c.label||"").split("@")[0].slice(0,18));
+    var nearEnd=cx>W-R-130;
+    add("text",{x:nearEnd?cx-8:cx+8,y:y(used)+4,"class":"dot-label","text-anchor":nearEnd?"end":"start"},(c.label||"").split("@")[0].slice(0,18));
   });
   var box=$("pace-chart");box.replaceChildren(svg);
 }
@@ -662,7 +665,7 @@ function renderPaceRows(next){
   var creds=paceCredentials();
   if(!creds.length){box.appendChild(el("p","empty","No Claude accounts with a weekly window yet."));return;}
   var labels=el("div","pacerow labels");
-  ["#","Account","Day","Used vs plan","Position","Own plan (day:%)"].forEach(function(t,i){labels.appendChild(el("span",i===2||i===5?"wide":"",t));});
+  ["#","Account","Reset in","Used vs plan","Needs","Own plan (day:%)"].forEach(function(t,i){labels.appendChild(el("span",i===2||i===5?"wide":"",t));});
   box.appendChild(labels);
   var colorIdx=0;
   creds.forEach(function(c){
@@ -675,7 +678,7 @@ function renderPaceRows(next){
     if(c.chained)name.appendChild(el("span","tag","Chained"));
     if(row.className.indexOf("next")>=0){row.title="The next new conversation goes to this account";rank.textContent="▶";}
     row.appendChild(name);
-    row.appendChild(el("span","wide",c.known?c.elapsed_days.toFixed(1)+" / 7":"–"));
+    row.appendChild(el("span","wide",c.known?(typeof c.hours_to_reset==="number"?fmtHours(c.hours_to_reset):"day "+c.elapsed_days.toFixed(1)):"–"));
     var meterCell=el("div","");
     if(c.known){
       var m=el("div","meter");
@@ -692,8 +695,16 @@ function renderPaceRows(next){
     else if(c.group==="weekly-cap-reached")pos.appendChild(el("span","err","Cap reached"));
     else if(!c.known)pos.appendChild(el("span","muted","Unknown"));
     else{
-      var b=c.behind_pct;
-      var bs=el("span",b>=0?"ok":"err",b>=0?Math.round(b)+" pts behind":Math.round(-b)+" pts ahead");bs.title="Plan by now minus used, in percentage points of the whole weekly quota";pos.appendChild(bs);
+      if(typeof c.need_rate_pct_per_hour==="number"){
+        var r=c.need_rate_pct_per_hour;
+        var rs=el("span",r>0?"ok":"muted",r>0?r.toFixed(2)+"%/h":"at cap");
+        rs.title=r>0?(Math.round(c.remaining_pct)+"% left of "+Math.round(c.target_pct)+"% target; about "+Math.round(c.need_pct_next_24h)+"% due in the next "+(c.hours_left<24?fmtHours(c.hours_left):"24h")):"Reached its target for this week";
+        pos.appendChild(rs);
+        if(c.in_rescue_window)pos.appendChild(el("small","muted","rescue window"));
+      }else{
+        var b=c.behind_pct;
+        var bs=el("span",b>=0?"ok":"err",b>=0?Math.round(b)+" pts behind":Math.round(-b)+" pts ahead");bs.title="Plan by now minus used, in percentage points of the whole weekly quota";pos.appendChild(bs);
+      }
       if(c.group==="5h-nearly-full")pos.appendChild(el("small","muted","5h nearly full"));
     }
     row.appendChild(pos);
@@ -752,11 +763,14 @@ $("pace-avoid").addEventListener("change",function(){
   if(!(v>=0&&v<=100)){showError("Use 0 (off) to 100.");loadPacing();return;}
   savePacing({avoid_5h_above:v});
 });
-$("pace-landing").addEventListener("change",function(){
-  var v=parseFloat(this.value);
-  if(!(v>=100&&v<=110)){showError("Landing boost is 100 (off) to 110.");loadPacing();return;}
-  savePacing({landing:v===100?null:v});
-});
+$("pace-land").addEventListener("change",function(){savePacing({land_before:this.value||null});});
+$("pace-rescue").addEventListener("change",function(){savePacing({rescue_window:this.value||null});});
+function setDurationSelect(sel,v){
+  v=String(v||"");
+  if(v&&!Array.prototype.some.call(sel.options,function(o){return o.value===v;})){var o=el("option","",v);o.value=v;sel.appendChild(o);}
+  sel.value=v;
+}
+function fmtHours(h){return h<1?Math.max(0,Math.round(h*60))+"m":h<48?Math.round(h)+"h":(h/24).toFixed(1)+"d";}
 $("pace-poll").addEventListener("change",function(){savePacing({poll_oauth_usage:this.value||null});});
 $("pace-refresh").addEventListener("click",function(){
   var btn=this;btn.disabled=true;btn.textContent="Refreshing...";
