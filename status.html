@@ -221,8 +221,10 @@ function abs(iso){return iso?new Date(iso).toLocaleString():"";}
 function load(){
   var started=saves;
   return Promise.all([
+    // Plugin-defined routes stay under /v0/management (the plugin host only serves them there;
+    // upstream's v0 retirement on 2027-01-01 excludes plugin routes). Built-in calls use /v8.
     api("GET","/v0/management/"+PLUGIN+"/state"),
-    api("GET","/v0/management/plugins/"+PLUGIN+"/config")
+    api("GET","/v8/management/config/plugins/configs/"+PLUGIN)
   ]).then(function(results){
     state=results[0];
     var config=results[1]||{};
@@ -250,7 +252,7 @@ var capFiles=[];
 var capByID={};
 var capEdits={};
 function loadCaps(){
-  return api("GET","/v0/management/auth-files").then(function(data){
+  return api("GET","/v8/management/credentials").then(function(data){
     capFiles=(data.files||[]).filter(function(f){
       var p=(f.provider||f.type||"").toLowerCase();
       var t=f.account_type||"oauth";
@@ -331,7 +333,7 @@ function renderCaps(){
     prio.addEventListener("change",function(){
       var v=parseInt(prio.value,10);
       if(isNaN(v)){prio.value=f.priority||0;return;}
-      patchAccount(f,"/v0/management/auth-files/fields",{name:f.name,priority:v},"Saving the priority failed: ");
+      patchAccount(f,"/v8/management/credentials/fields",{name:f.name,priority:v},"Saving the priority failed: ");
     });
     row.appendChild(prio);
 
@@ -339,7 +341,7 @@ function renderCaps(){
     var enb=el("input");enb.type="checkbox";enb.checked=!f.disabled;enb.setAttribute("aria-label","Enable "+displayName(f));
     en.appendChild(enb);en.appendChild(el("span"));
     enb.addEventListener("change",function(){
-      patchAccount(f,"/v0/management/auth-files/status",{name:f.name,disabled:!enb.checked},"Changing the account state failed: ");
+      patchAccount(f,"/v8/management/credentials/status",{name:f.name,disabled:!enb.checked},"Changing the account state failed: ");
     });
     row.appendChild(en);
 
@@ -366,7 +368,7 @@ function renderCaps(){
 }
 
 function saveCap(f,percent){
-  return patchAccount(f,"/v0/management/auth-files/fields",{name:f.name,weekly_cap:percent},"Saving the cap failed: ");
+  return patchAccount(f,"/v8/management/credentials/fields",{name:f.name,weekly_cap:percent},"Saving the cap failed: ");
 }
 
 // Chained accounts are saved to config.yaml and re-created by a hot reload,
@@ -473,7 +475,7 @@ function save(patch){
   $("saved").textContent="Saving...";
   saving++;
   saves++;
-  return api("PATCH","/v0/management/plugins/"+PLUGIN+"/config",patch).finally(function(){saving--;saves++;}).then(function(){
+  return api("PATCH","/v8/management/config/plugins/configs/"+PLUGIN,patch).finally(function(){saving--;saves++;}).then(function(){
     $("saved").textContent="Saved";
     setTimeout(function(){$("saved").textContent="";},2000);
   }).catch(function(e){$("saved").textContent="";if(e.message!=="unauthorized")showError("Save failed: "+e.message);load();});
@@ -567,7 +569,7 @@ function renderModels(){
   select.value=settings.model;
 }
 
-// ---- Weekly pacing (CLIProxyAPI fork: /v0/management/pacing) ----
+// ---- Weekly pacing (CLIProxyAPI fork: /v8/management/credentials/pacing) ----
 var pacing=null;
 var pacingMissing=false;
 var paceFallback="soonest-reset";
@@ -587,7 +589,7 @@ function parseCurveText(text){
 }
 function loadPacing(){
   if(pacingMissing)return Promise.resolve();
-  return api("GET","/v0/management/pacing").then(function(data){
+  return api("GET","/v8/management/credentials/pacing").then(function(data){
     pacing=data;
     if(data.strategy&&data.strategy!=="paced")paceFallback=data.strategy;
     renderPacing();
@@ -736,7 +738,7 @@ function paceCurveCell(c){
 }
 function savePaceCurve(c,points){
   $("pace-saved").textContent="Saving...";
-  return api("PATCH","/v0/management/auth-files/fields",{name:c.id,pacing_curve:points}).then(function(){
+  return api("PATCH","/v8/management/credentials/fields",{name:c.id,pacing_curve:points}).then(function(){
     paceSaved();
     return new Promise(function(r){setTimeout(r,c.chained?800:150);}).then(function(){document.activeElement&&document.activeElement.blur();return Promise.all([loadPacing(),loadCaps()]);});
   }).catch(function(e){$("pace-saved").textContent="";if(e.message!=="unauthorized")showError("Saving the plan failed: "+e.message);loadPacing();});
@@ -744,7 +746,7 @@ function savePaceCurve(c,points){
 function paceSaved(){$("pace-saved").textContent="Saved";setTimeout(function(){$("pace-saved").textContent="";},2000);}
 function savePacing(patch){
   $("pace-saved").textContent="Saving...";
-  return api("PATCH","/v0/management/pacing/config",patch).then(function(){
+  return api("PATCH","/v8/management/credentials/pacing/config",patch).then(function(){
     paceSaved();showError("");
     // The proxy reloads its config in the background.
     return new Promise(function(r){setTimeout(r,700);}).then(loadPacing);
@@ -774,7 +776,7 @@ function fmtHours(h){return h<1?Math.max(0,Math.round(h*60))+"m":h<48?Math.round
 $("pace-poll").addEventListener("change",function(){savePacing({poll_oauth_usage:this.value||null});});
 $("pace-refresh").addEventListener("click",function(){
   var btn=this;btn.disabled=true;btn.textContent="Refreshing...";
-  api("POST","/v0/management/pacing/refresh").then(function(data){pacing=data;renderPacing();loadCaps();})
+  api("POST","/v8/management/credentials/pacing/refresh").then(function(data){pacing=data;renderPacing();loadCaps();})
     .catch(function(e){if(e.message!=="unauthorized")showError("Refresh failed: "+e.message);})
     .finally(function(){btn.disabled=false;btn.textContent="Refresh usage";});
 });
