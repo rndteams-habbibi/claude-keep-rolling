@@ -85,12 +85,23 @@ input[type=number]{font:inherit;padding:5px 7px;border-radius:6px;border:1px sol
 .pace-settings input[type=text],.pace-settings input[type=number],.pace-settings select{width:100%;height:34px;padding:5px 8px}
 #pace-saved{margin-left:auto;font-size:12px;color:var(--muted)}
 @media (max-width:720px){.pacerow{grid-template-columns:24px minmax(0,1fr) minmax(0,1.2fr) 90px}.pacerow .wide{display:none}}
+.subrow{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.3fr) 136px 96px 136px minmax(0,.8fr);column-gap:12px;align-items:center;padding:9px 14px;border-bottom:1px solid var(--line)}
+.subrow.labels{color:var(--muted);font-size:12px;padding-top:8px;padding-bottom:8px}
+.subrow:last-child{border-bottom:0}
+.subrow input[type=date],.subrow select{font:inherit;font-size:13px;padding:4px 6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--fg);width:100%;min-width:0}
+.subrow small{display:block;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.warn{color:#b45309}
+@media (prefers-color-scheme:dark){.warn{color:#fbbf24}}
+#sub-saved{margin-left:auto;font-size:12px;color:var(--muted)}
+.subname{display:flex;align-items:center;min-width:0}.subname .name{flex:0 1 auto;min-width:0}.subname .tag{flex:none}
+.subrow select.unset,.subrow input.unset{color:var(--muted)}
+@media (max-width:720px){.subrow{grid-template-columns:minmax(0,1fr) 132px 132px}.subrow .wide{display:none}}
 </style>
 </head>
 <body>
 <main>
 <div class="head"><h1>Claude Keep Rolling</h1><span class="version" id="version"></span></div>
-<p class="sub">Pings each selected Claude account a few minutes after its five-hour window resets, so a new window is always running, and sets a per-account weekly usage cap, priority, on/off switch and weekly pacing plan. Accounts without a five-hour limit, or whose weekly limit is used up, wait for the weekly reset instead. Chained accounts (behind another CLIProxyAPI, such as a phone) are listed too; they roll only when ticked one by one.</p>
+<p class="sub">Pings each selected Claude account a few minutes after its five-hour window resets, so a new window is always running, and sets a per-account weekly usage cap, priority, on/off switch, weekly pacing plan and subscription dates. Accounts without a five-hour limit, or whose weekly limit is used up, wait for the weekly reset instead. Chained accounts (behind another CLIProxyAPI, such as a phone) are listed too; they roll only when ticked one by one.</p>
 
 <section id="key-section" hidden>
 <div class="bar"><h2>Management key</h2></div>
@@ -108,6 +119,12 @@ input[type=number]{font:inherit;padding:5px 7px;border-radius:6px;border:1px sol
 <div class="bar"><h2>Usage, weekly cap and routing</h2><span id="cap-saved"></span></div>
 <p class="hint" style="padding-top:12px">The proxy stops sending requests to an account once its weekly usage reaches the cap, and moves its open conversations to other accounts. It uses the account again after the weekly reset, or as soon as you raise or switch off the cap. Turn the cap off to let the proxy use the account up to Claude's own 100% limit. A higher priority is used first; Enabled takes the account in or out of rotation. <b>Chained</b> accounts sit behind another CLIProxyAPI (a phone); their usage is read from that proxy and their settings are saved to the api-keys entry in config.yaml.</p>
 <div id="caps"></div>
+</section>
+
+<section>
+<div class="bar"><h2>Subscriptions</h2><span id="sub-saved"></span></div>
+<p class="hint" style="padding-top:12px">Claude and Codex don't report when a subscription renews or ends, so enter it here (display only; routing ignores it). <b>Renews</b>: any past or upcoming renewal date; with <i>Monthly</i> or <i>Yearly</i> it rolls forward by itself, so you set it once. <b>Ends</b>: the last day of a cancelled or trial subscription. Codex accounts show the paid-until date from their login token until you enter your own. Clear a date to remove it.</p>
+<div id="subs"></div>
 </section>
 
 <section id="pace-section" hidden>
@@ -253,6 +270,13 @@ var capByID={};
 var capEdits={};
 function loadCaps(){
   return api("GET","/v8/management/credentials").then(function(data){
+    subFiles=(data.files||[]).filter(function(f){
+      var p=(f.provider||f.type||"").toLowerCase();
+      var t=f.account_type||"oauth";
+      return (p==="claude"||p==="codex")&&(t==="oauth"||t==="chained");
+    });
+    subFiles.sort(function(a,b){return (a.provider||"").localeCompare(b.provider||"")||displayName(a).localeCompare(displayName(b));});
+    renderSubs();
     capFiles=(data.files||[]).filter(function(f){
       var p=(f.provider||f.type||"").toLowerCase();
       var t=f.account_type||"oauth";
@@ -365,6 +389,102 @@ function renderCaps(){
     });
     box.appendChild(row);
   });
+}
+
+// ---- Subscriptions (display only) ----
+var subFiles=[];
+function dayText(iso){
+  if(!iso)return "";
+  var d=/^\d{4}-\d{2}-\d{2}$/.test(iso)?new Date(iso+"T00:00:00"):new Date(iso);
+  return d.toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"});
+}
+// Whole calendar days from today to the given day (local time).
+function inDays(iso){
+  if(!iso)return "";
+  var d=/^\d{4}-\d{2}-\d{2}$/.test(iso)?new Date(iso+"T00:00:00"):new Date(iso);
+  var t=new Date();
+  var n=Math.round((new Date(d.getFullYear(),d.getMonth(),d.getDate())-new Date(t.getFullYear(),t.getMonth(),t.getDate()))/864e5);
+  if(n<0)return n===-1?"yesterday":(-n)+" days ago";
+  return n===0?"today":n===1?"tomorrow":"in "+n+" days";
+}
+function dateOnly(v){return v?String(v).slice(0,10):"";}
+var SUB_STATUS={
+  ok:["ok","Active"],renewing_soon:["warn","Renews soon"],ending:["warn","Ending"],
+  ending_soon:["err","Ends soon"],ended:["err","Ended"],lapsed:["err","Paid period over"],unknown:["muted","Not set"]
+};
+function renderSubs(){
+  var box=$("subs");
+  if(!box)return;
+  if(box.contains(document.activeElement)&&/^(INPUT|SELECT)$/.test(document.activeElement.tagName))return;
+  box.replaceChildren();
+  if(!subFiles.length){box.appendChild(el("p","empty","No Claude or Codex accounts."));return;}
+  var labels=el("div","subrow labels");
+  ["Account","Next","Renews","Repeats","Ends","Status"].forEach(function(t,i){labels.appendChild(el("span",i===1||i===5?"wide":"",t));});
+  box.appendChild(labels);
+  subFiles.forEach(function(f){
+    var sub=f.subscription||{};
+    var manual=sub.source==="manual";
+    var row=el("div","subrow");
+    var name=el("div","subname");
+    var nm=el("span","name",displayName(f));
+    nm.title=displayName(f)+(f.name!==displayName(f)?" ("+f.name+")":"");
+    name.appendChild(nm);
+    name.appendChild(el("span","tag",(f.provider||"").toLowerCase()==="codex"?"Codex":"Claude"));
+    if(f.chained)name.appendChild(el("span","tag","Chained"));
+    if(f.disabled)name.appendChild(el("span","tag","Off"));
+    row.appendChild(name);
+
+    var next=el("div","cell wide");
+    if(sub.status==="ended"||sub.status==="ending_soon"||(sub.ends_at&&!sub.next_renewal)){
+      next.appendChild(el("span",sub.status==="ending"?"warn":"err",(sub.status==="ended"?"Ended ":"Ends ")+dayText(sub.ends_at||sub.ends_at_time)));
+      next.appendChild(el("small","",inDays(sub.ends_at||sub.ends_at_time)));
+    }else if(sub.next_renewal){
+      var nd=manual&&/^\d{4}-\d{2}-\d{2}$/.test(sub.renews_at||"")?toLocalDay(sub.next_renewal):sub.next_renewal;
+      next.appendChild(el("span",sub.status==="renewing_soon"?"warn":"","Renews "+dayText(nd)));
+      next.appendChild(el("small","",inDays(nd)));
+    }else next.appendChild(el("span","muted","—"));
+    row.appendChild(next);
+
+    var renew=el("input");renew.type="date";renew.value=manual?dateOnly(sub.renews_at):"";
+    renew.setAttribute("aria-label","Renewal date for "+displayName(f));
+    if(!manual&&sub.source==="codex_token")renew.title="Codex token says paid until "+dayText(sub.renews_at)+". Enter a date to override.";
+    if(!renew.value)renew.classList.add("unset");
+    renew.addEventListener("change",function(){saveSub(f,{subscription_renews_at:renew.value||null});});
+    row.appendChild(renew);
+
+    var per=el("select");
+    [["monthly","Monthly"],["yearly","Yearly"],["none","Once"]].forEach(function(o){var op=el("option","",o[1]);op.value=o[0];per.appendChild(op);});
+    per.value=manual&&sub.period?sub.period:"monthly";
+    if(!(manual&&sub.renews_at)){per.classList.add("unset");per.title="Applies once a renewal date is set";}
+    per.setAttribute("aria-label","Renewal period for "+displayName(f));
+    per.addEventListener("change",function(){saveSub(f,{subscription_period:per.value==="monthly"?null:per.value});});
+    row.appendChild(per);
+
+    var ends=el("input");ends.type="date";ends.value=manual?dateOnly(sub.ends_at):"";
+    ends.setAttribute("aria-label","End date for "+displayName(f));
+    if(!ends.value)ends.classList.add("unset");
+    ends.addEventListener("change",function(){saveSub(f,{subscription_ends_at:ends.value||null});});
+    row.appendChild(ends);
+
+    var st=SUB_STATUS[sub.status||"unknown"]||SUB_STATUS.unknown;
+    var stc=el("div","cell wide");stc.appendChild(el("span",st[0],st[1]));
+    if(sub.source==="codex_token")stc.appendChild(el("small","","From Codex token"));
+    row.appendChild(stc);
+    box.appendChild(row);
+  });
+}
+// Date-only renewals are midnight local time; show that day, not the UTC date.
+function toLocalDay(iso){var d=new Date(iso);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
+function saveSub(f,fields){
+  var body={name:f.name};
+  Object.keys(fields).forEach(function(k){body[k]=fields[k];});
+  // Saving only a period or end date on a Codex account keeps showing the token date until a renewal date is entered.
+  $("sub-saved").textContent="Saving...";
+  return api("PATCH","/v8/management/credentials/fields",body).then(function(){
+    $("sub-saved").textContent="Saved";
+    setTimeout(function(){$("sub-saved").textContent="";},2000);
+    return f.chained?new Promise(function(r){setTimeout(r,800);}).then(loadCaps):loadCaps();
+  }).catch(function(e){$("sub-saved").textContent="";if(e.message!=="unauthorized")showError("Saving the subscription date failed: "+e.message);loadCaps();});
 }
 
 function saveCap(f,percent){
